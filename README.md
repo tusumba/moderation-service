@@ -12,8 +12,8 @@
 - решения по жалобам: подтвердить, отклонить, запросить дополнительную проверку;
 - журнал действий модерации с фильтрами.
 
-База данных `moderation_db`: `applications`, `complaints`, `moderation_log` (в миграциях пока `applications`,
-`moderation_log` и таблицы доставки событий `outbox_messages`, `processed_events`).
+База данных `moderation_db`: `applications`, `complaints`, `moderation_log` и таблицы доставки событий
+`outbox_messages`, `processed_events`.
 
 ## API
 
@@ -51,6 +51,8 @@ uv run --env-file .env uvicorn app.main:create_app --factory --reload
 | `DATABASE_URL` | обязательна | `postgresql+asyncpg://user:password@host:5432/db` |
 | `RABBITMQ_URL` | обязательна | адрес RabbitMQ, например `amqp://guest:guest@localhost:5672/` |
 | `OUTBOX_POLL_SECONDS` | `1.0` | интервал отправки событий из outbox в секундах |
+| `EVENTS_URL` | `http://events:8000` | адрес events-service для `/internal`: права на секцию при заявке от её имени |
+| `REDIS_URL` | не задана | кеш прав на секцию на 30-60 секунд; без него каждый запрос идёт в events-service |
 | `JWT_PUBLIC_KEY` | обязательна | публичный ключ Identity в PEM, tusumba-common проверяет им access-токены |
 | `SERVICE_TOKEN` | обязательна для вызовов `/internal` других сервисов | общий сервисный токен для `X-Service-Token` |
 | `LOG_LEVEL` | `INFO` | уровень логов |
@@ -80,6 +82,28 @@ uv run pytest      # PostgreSQL и RabbitMQ поднимаются через te
 запись в `moderation_log` и кладёт в outbox `ApplicationApproved` или `ApplicationRejected` одной
 транзакцией. Строка заявки блокируется до коммита, поэтому при одновременных решениях двух модераторов
 второй получает 409 `application_already_processed`.
+
+## Заявка от имени секции
+
+Если в `POST /v1/applications` указан `club_id` (только для `type = event`), сервис спрашивает events-service
+`GET /internal/clubs/{id}/permissions` через `PermissionsClient` из tusumba-common (#18102, #19427):
+не администратор секции - 403 `club_forbidden`, секции нет или она заблокирована - 404 `club_not_found`,
+events-service не ответил - 503 «Не удалось отправить заявку. Попробуйте позже.». `club_id` сохраняется
+в заявке и передаётся в `ApplicationApproved`, по нему events-service ставит секцию организатором мероприятия.
+
+## Жалобы
+
+`POST /v1/complaints` (#18120, #19429): причина обязательна (иначе 422 «Выберите причину жалобы.»),
+комментарий - нет. Объект и его текущую версию текста сервис берёт у events-service
+(`GET /internal/events/{id}`, `GET /internal/clubs/{id}`, #19428) и сохраняет в `target_version_id`:
+если страницу потом отредактируют, у жалобы останется текст на момент подачи. Объекта нет, мероприятие
+удалено или секция заблокирована - 404 «Объект жалобы недоступен.»; events-service не ответил - 503
+«Не удалось отправить жалобу. Попробуйте позже.»; повторная жалоба на объект, пока прежняя в `new`
+или `extra_check`, - 409 «Жалоба уже отправлена.».
+
+`GET /v1/me/complaints` и `GET /v1/me/complaints/{id}` (#18121, #19430): свои жалобы, новые первыми,
+с причиной, датой отправки, статусом и после решения - комментарием модератора; чужая или
+несуществующая жалоба - 404 «Жалоба не найдена.».
 
 ## Документация
 
