@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from faststream.rabbit import RabbitBroker
+from faststream.rabbit import RabbitBroker, RabbitQueue
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tusumba_common import ApiError
@@ -18,12 +18,11 @@ from tusumba_contracts import (
     ApplicationApproved,
     ApplicationRejected,
     BaseEvent,
-    EventEnvelope,
     parse_envelope,
 )
 
 from app.db import create_engine, create_sessionmaker
-from app.events import publish_pending, subscribe_event
+from app.events import EVENT_EXCHANGE, publish_pending
 from app.models import Application, ModerationLogEntry, OutboxMessage
 from app.moderation import service
 from app.moderation.validation import Approve, Reject
@@ -564,21 +563,15 @@ async def test_approved_event_is_delivered_to_broker(
     sessions = committed.sessions
     application_id = await committed.add(application(author.id))
     moderator_id = uuid.uuid4()
-    received: asyncio.Queue[EventEnvelope[BaseEvent]] = asyncio.Queue()
-
-    async def consume(session: AsyncSession, envelope: EventEnvelope[BaseEvent]) -> None:
-        await received.put(envelope)
-
     broker = RabbitBroker(rabbitmq_url)
-    subscribe_event(
-        broker,
-        sessions,
-        queue=f"test.moderation.{uuid.uuid4()}",
-        routing_key=ApplicationApproved.routing_key,
-        handler=consume,
-    )
     await broker.start()
     try:
+        exchange = await broker.declare_exchange(EVENT_EXCHANGE)
+        queue = await broker.declare_queue(
+            RabbitQueue(f"test.moderation.{uuid.uuid4()}", exclusive=True, robust=False)
+        )
+        await queue.bind(exchange, routing_key=ApplicationApproved.routing_key)
+
         async with sessions() as session:
             approved = await service.decide(
                 session, moderator_id, application_id, Approve(comment=None)
@@ -587,7 +580,9 @@ async def test_approved_event_is_delivered_to_broker(
 
         while await publish_pending(sessions, broker):
             pass
-        envelope = await asyncio.wait_for(received.get(), timeout=10)
+        message = await queue.get(no_ack=True, timeout=10)
+        assert message is not None
+        envelope = parse_envelope(message.body)
     finally:
         await broker.stop()
 
