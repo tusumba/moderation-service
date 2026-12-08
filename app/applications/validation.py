@@ -28,6 +28,10 @@ DATE_IN_PAST = "Дата мероприятия не может быть в пр
 DATE_FORMAT = "Укажите дату в формате ГГГГ-ММ-ДД."
 PRICE_REQUIRED = "Укажите цену платного мероприятия."
 PRICE_NOT_POSITIVE = "Цена платного мероприятия должна быть больше 0."
+# events-service хранит цену в рублях в events.price NUMERIC(12, 2): до 9 999 999 999,99 ₽.
+# Больше не поместится при публикации мероприятия после одобрения заявки.
+PRICE_MAX = 999_999_999_999
+PRICE_TOO_HIGH = "Цена платного мероприятия не больше 9 999 999 999,99 ₽."
 TYPE_UNKNOWN = "Выберите тип заявки: event или club_page."
 BLOCK_MISMATCH = "Блок не соответствует типу заявки."
 CLUB_ONLY_FOR_EVENT = "От имени секции подаётся только заявка на мероприятие."
@@ -149,6 +153,8 @@ def _price(value: Any, problems: _Problems) -> dict[str, Any] | None:
     elif amount == 0:
         # в events-service у платного мероприятия цена больше 0 (CHECK price_matches_is_free)
         problems.invalid("event.price.amount", PRICE_NOT_POSITIVE)
+    elif amount > PRICE_MAX:
+        problems.invalid("event.price.amount", PRICE_TOO_HIGH)
     if currency is None:
         problems.missing("event.price.currency")
     elif currency not in CURRENCIES:

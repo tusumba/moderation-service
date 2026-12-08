@@ -27,6 +27,8 @@
 - `payload` - данные заявки: для `event` - `title`, `description`, `date`, `place_address`, `is_free`, `price`;
   для `club_page` - `name`, `description`, `meeting_place`, `schedule`, `contacts`
   (схемы `EventApplicationData` и `ClubPageApplicationData` в [OpenAPI](openapi.yaml)).
+- `payload.price.amount` платного мероприятия - от 1 до 999 999 999 999 копеек: при одобрении цена
+  попадает в `events.price` NUMERIC(12, 2) events-service (CHECK `price_matches_is_free` требует цену больше 0).
 - `club_id` - секция-организатор, если заявка на мероприятие подана от имени секции.
 - `result_object_id` - id мероприятия или секции, который Moderation назначает при одобрении
   и передаёт в `ApplicationApproved`; events-service создаёт объект с этим id.

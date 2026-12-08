@@ -320,6 +320,25 @@ async def test_paid_event_price_must_be_positive(client: httpx2.AsyncClient, ann
     )
 
 
+@pytest.mark.parametrize("amount", [999_999_999_999 + 1, 10**20])
+async def test_paid_event_price_has_upper_limit(
+    client: httpx2.AsyncClient, ann: User, amount: int
+) -> None:
+    response = await submit(
+        client, ann, event(is_free=False, price={"amount": amount, "currency": "RUB"})
+    )
+    message = "Цена платного мероприятия не больше 9 999 999 999,99 ₽."
+    assert_validation_error(
+        response, message, [{"field": "event.price.amount", "message": message}]
+    )
+
+
+async def test_paid_event_max_price_is_accepted(client: httpx2.AsyncClient, ann: User) -> None:
+    price = {"amount": 999_999_999_999, "currency": "RUB"}
+    body = await submitted(client, ann, event(is_free=False, price=price))
+    assert body["event"]["price"] == price
+
+
 async def test_is_free_must_be_boolean(client: httpx2.AsyncClient, ann: User) -> None:
     response = await submit(client, ann, event(is_free="yes"))
     assert_validation_error(
