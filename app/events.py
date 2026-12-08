@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from aio_pika.exceptions import PublishError
 from faststream import AckPolicy
 from faststream.rabbit import ExchangeType, RabbitBroker, RabbitExchange, RabbitQueue
 from sqlalchemy import select
@@ -32,25 +33,34 @@ async def publish_pending(
     sessions: async_sessionmaker[AsyncSession], broker: RabbitBroker, *, limit: int = 100
 ) -> int:
     published = 0
+    unroutable_keys: set[str] = set()
     for _ in range(limit):
         async with sessions.begin() as session:
             message = await session.scalar(
                 select(OutboxMessage)
-                .where(OutboxMessage.published_at.is_(None))
+                .where(
+                    OutboxMessage.published_at.is_(None),
+                    OutboxMessage.routing_key.not_in(unroutable_keys),
+                )
                 .order_by(OutboxMessage.created_at, OutboxMessage.id)
                 .limit(1)
                 .with_for_update(skip_locked=True)
             )
             if message is None:
                 break
-            await broker.publish(
-                message.payload,
-                routing_key=message.routing_key,
-                exchange=EVENT_EXCHANGE,
-                mandatory=True,
-                persist=True,
-                message_id=str(message.id),
-            )
+            try:
+                await broker.publish(
+                    message.payload,
+                    routing_key=message.routing_key,
+                    exchange=EVENT_EXCHANGE,
+                    mandatory=True,
+                    persist=True,
+                    message_id=str(message.id),
+                )
+            except PublishError:
+                # Для этого маршрута повторяем отправку в следующем проходе.
+                unroutable_keys.add(message.routing_key)
+                continue
             message.published_at = datetime.now(UTC)
         published += 1
     return published

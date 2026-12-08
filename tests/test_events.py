@@ -1,15 +1,16 @@
 import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from faststream.rabbit import RabbitBroker
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from faststream.rabbit import RabbitBroker, RabbitQueue
+from sqlalchemy import delete, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tusumba_contracts import ApplicationRejected, BaseEvent, EventEnvelope
 
 from app.db import create_engine, create_sessionmaker
-from app.events import enqueue_event, publish_pending, subscribe_event
+from app.events import EVENT_EXCHANGE, enqueue_event, publish_pending, subscribe_event
+from app.main import create_app
 from app.models import OutboxMessage, ProcessedEvent
 from app.settings import Settings
 
@@ -82,6 +83,68 @@ async def test_committed_outbox_is_published_and_duplicate_is_ignored(
             await broker.stop()
     finally:
         await engine.dispose()
+
+
+async def test_unroutable_event_remains_pending_and_other_routes_are_published(
+    settings: Settings,
+) -> None:
+    app = create_app(settings.model_copy(update={"outbox_poll_seconds": 3600.0}))
+    unroutable = rejected_event().envelope()
+    routable = rejected_event().envelope()
+    queue_name = f"test.outbox.{uuid.uuid4()}"
+    missing_key = f"{queue_name}.missing"
+    ready_key = f"{queue_name}.ready"
+
+    async with app.router.lifespan_context(app):
+        sessions: async_sessionmaker[AsyncSession] = app.state.sessionmaker
+        broker: RabbitBroker = app.state.broker
+        exchange = await broker.declare_exchange(EVENT_EXCHANGE)
+        queue = await broker.declare_queue(RabbitQueue(queue_name, exclusive=True, robust=False))
+        await queue.bind(exchange, routing_key=ready_key)
+
+        async with sessions.begin() as session:
+            now = datetime.now(UTC)
+            session.add_all(
+                [
+                    OutboxMessage(
+                        id=unroutable.event_id,
+                        routing_key=missing_key,
+                        payload=unroutable.model_dump(mode="json"),
+                        created_at=now - timedelta(seconds=1),
+                    ),
+                    OutboxMessage(
+                        id=routable.event_id,
+                        routing_key=ready_key,
+                        payload=routable.model_dump(mode="json"),
+                        created_at=now,
+                    ),
+                ]
+            )
+
+        try:
+            assert await publish_pending(sessions, broker) == 1
+            async with sessions() as session:
+                pending = await session.get(OutboxMessage, unroutable.event_id)
+                sent = await session.get(OutboxMessage, routable.event_id)
+                assert pending is not None and pending.published_at is None
+                assert sent is not None and sent.published_at is not None
+            message = await queue.get(no_ack=True)
+            assert message is not None and message.message_id == str(routable.event_id)
+
+            await queue.bind(exchange, routing_key=missing_key)
+            assert await publish_pending(sessions, broker) == 1
+            message = await queue.get(no_ack=True)
+            assert message is not None and message.message_id == str(unroutable.event_id)
+            async with sessions() as session:
+                sent = await session.get(OutboxMessage, unroutable.event_id)
+                assert sent is not None and sent.published_at is not None
+        finally:
+            async with sessions.begin() as session:
+                await session.execute(
+                    delete(OutboxMessage).where(
+                        OutboxMessage.id.in_([unroutable.event_id, routable.event_id])
+                    )
+                )
 
 
 async def test_failed_handler_rolls_back_deduplication_and_domain_change(

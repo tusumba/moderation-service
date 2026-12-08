@@ -4,7 +4,7 @@ from typing import cast
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
-from faststream.rabbit import RabbitBroker
+from faststream.rabbit import Channel, RabbitBroker
 from redis.asyncio import Redis
 from tusumba_common import PermissionsClient, install_error_handlers
 from tusumba_common.permissions import AsyncRedis
@@ -26,7 +26,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(settings)
         app.state.sessionmaker = create_sessionmaker(engine)
-        broker = RabbitBroker(settings.rabbitmq_url.get_secret_value())
+        broker = RabbitBroker(
+            settings.rabbitmq_url.get_secret_value(),
+            default_channel=Channel(on_return_raises=True),
+        )
         app.state.broker = broker
         redis = (
             Redis.from_url(settings.redis_url.get_secret_value(), decode_responses=True)
