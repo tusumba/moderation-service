@@ -159,7 +159,7 @@ class FakeEvents:
                 "meeting_place": "Новосибирск, ул. Пирогова, 1, ауд. 3107",
                 "schedule": "Пятница, 18:00",
                 "contacts": {"telegram": "@nsu_boardgames"},
-                "photo_url": None,
+                "photo_url": f"/v1/clubs/{target_id}/versions/{version_id}/photo",
             }
         self.versions[kind, target_id, version_id] = body
 

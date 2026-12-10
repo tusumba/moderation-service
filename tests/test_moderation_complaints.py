@@ -285,18 +285,20 @@ async def test_card_shows_text_at_the_moment_of_complaint(
     assert events.requests[-1].url.path == (f"/internal/events/{target_id}/versions/{version_id}")
 
 
-async def test_card_of_club_shows_place_schedule_and_contacts(
+async def test_card_of_club_shows_place_schedule_contacts_and_photo(
     client: httpx2.AsyncClient,
     session: AsyncSession,
     events: FakeEvents,
     moderator: User,
     author: User,
 ) -> None:
+    """Фото секции заменили после жалобы: в карточке фото той версии, на которую пожаловались."""
     target_id, version_id = events.add_target("clubs")
     [item] = await saved(
         session,
         complaint(author.id, "club", target_id=target_id, target_version_id=version_id),
     )
+    events.new_version("clubs", target_id)
 
     snapshot = (await card(client, moderator, item.id)).json()["target_snapshot"]
 
@@ -308,6 +310,7 @@ async def test_card_of_club_shows_place_schedule_and_contacts(
         "meeting_place": "Новосибирск, ул. Пирогова, 1, ауд. 3107",
         "schedule": "Пятница, 18:00",
         "contacts": {"telegram": "@nsu_boardgames"},
+        "photo_url": f"/v1/clubs/{target_id}/versions/{version_id}/photo",
         "edited_at": "2026-12-01T10:00:00Z",
     }
 

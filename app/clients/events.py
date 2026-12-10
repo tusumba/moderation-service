@@ -41,7 +41,7 @@ def _optional() -> Any:
 class TargetSnapshot(BaseModel):
     """Текст объекта на момент жалобы (схема TargetSnapshot в OpenAPI Moderation).
 
-    Место, расписание и контакты бывают только у секции.
+    Место, расписание, контакты и фото версии бывают только у секции.
     """
 
     version_id: uuid.UUID
@@ -51,6 +51,7 @@ class TargetSnapshot(BaseModel):
     meeting_place: str | None = _optional()
     schedule: str | None = _optional()
     contacts: dict[str, str] | None = _optional()
+    photo_url: str | None = _optional()
     edited_at: dt.datetime
 
 
@@ -83,6 +84,8 @@ class _ClubVersion(BaseModel):
     meeting_place: str | None = None
     schedule: str | None = None
     contacts: dict[str, str] | None = None
+    # фото этой версии, а не текущей: GET /v1/clubs/{id}/versions/{versionId}/photo (#19742)
+    photo_url: str | None = None
     created_at: dt.datetime
 
     def snapshot(self) -> TargetSnapshot:
@@ -94,6 +97,7 @@ class _ClubVersion(BaseModel):
             meeting_place=self.meeting_place,
             schedule=self.schedule,
             contacts=self.contacts,
+            photo_url=self.photo_url,
             edited_at=self.created_at,
         )
 
