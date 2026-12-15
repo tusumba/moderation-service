@@ -3,6 +3,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import httpx
 import httpx2
@@ -104,11 +105,14 @@ class FakeEvents:
 
     - GET /internal/clubs/{id}/permissions: секции нет в clubs - 404 club_not_found
       (так же events-service отвечает и для заблокированной секции);
-    - GET /internal/events/{id}, GET /internal/clubs/{id}: объекты из targets с текущей версией.
+    - GET /internal/events/{id}, GET /internal/clubs/{id}: объекты из targets с текущей версией;
+    - GET /internal/events|clubs/{id}/versions/{versionId}: тексты версий из versions
+      (схемы EventVersion и ClubVersion).
     """
 
     clubs: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
     targets: dict[tuple[str, uuid.UUID], dict[str, str]] = field(default_factory=dict)
+    versions: dict[tuple[str, uuid.UUID, uuid.UUID], dict[str, Any]] = field(default_factory=dict)
     failure: Exception | int | None = None
     requests: list[httpx.Request] = field(default_factory=list)
 
@@ -125,13 +129,39 @@ class FakeEvents:
             "current_version_id": str(version_id),
             "status": status,
         }
+        self._add_version(kind, target_id, version_id)
         return target_id, version_id
 
     def new_version(self, kind: str, target_id: uuid.UUID) -> uuid.UUID:
         """Отредактировать объект: у него появляется новая текущая версия."""
         version_id = uuid.uuid4()
         self.targets[kind, target_id]["current_version_id"] = str(version_id)
+        self._add_version(kind, target_id, version_id)
         return version_id
+
+    def _add_version(self, kind: str, target_id: uuid.UUID, version_id: uuid.UUID) -> None:
+        version_no = 1 + sum(1 for key in self.versions if key[:2] == (kind, target_id))
+        edited = "" if version_no == 1 else " (исправлено)"
+        common = {
+            "id": str(version_id),
+            "version_no": version_no,
+            "description": f"Описание версии {version_no}{edited}",
+            "edited_by": str(uuid.uuid4()),
+            "created_at": "2026-12-01T10:00:00Z",
+        }
+        if kind == "events":
+            body = {**common, "event_id": str(target_id), "title": f"Мастер-класс{edited}"}
+        else:
+            body = {
+                **common,
+                "club_id": str(target_id),
+                "name": f"Клуб настольных игр{edited}",
+                "meeting_place": "Новосибирск, ул. Пирогова, 1, ауд. 3107",
+                "schedule": "Пятница, 18:00",
+                "contacts": {"telegram": "@nsu_boardgames"},
+                "photo_url": f"/v1/clubs/{target_id}/versions/{version_id}/photo",
+            }
+        self.versions[kind, target_id, version_id] = body
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -144,6 +174,12 @@ class FakeEvents:
         _, kind, object_id, *rest = request.url.path.removeprefix("/").split("/")
         if rest == ["permissions"]:
             return self._club_permissions(uuid.UUID(object_id), request.url.params["user_id"])
+        if rest[:1] == ["versions"]:
+            version = self.versions.get((kind, uuid.UUID(object_id), uuid.UUID(rest[1])))
+            if version is None:
+                error = {"code": "version_not_found", "message": "-"}
+                return httpx.Response(404, json={"error": error})
+            return httpx.Response(200, json=version)
         target = self.targets.get((kind, uuid.UUID(object_id)))
         if target is None:
             return httpx.Response(404, json={"error": {"code": "not_found", "message": "-"}})

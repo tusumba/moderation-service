@@ -65,3 +65,45 @@ def parse_decision(body: Any) -> Decision:
             COMMENT_REQUIRED, [{"field": "comment", "message": COMMENT_REQUIRED_DETAIL}]
         )
     return Reject(comment=comment)
+
+
+ComplaintDecisionKind = Literal["confirm", "reject", "extra_check"]
+COMPLAINT_DECISIONS: tuple[ComplaintDecisionKind, ...] = ("confirm", "reject", "extra_check")
+COMPLAINT_DECISION_UNKNOWN = "Выберите решение: confirm, reject или extra_check."
+
+
+@dataclass(frozen=True)
+class ComplaintDecision:
+    kind: ComplaintDecisionKind
+    comment: str | None
+
+
+def parse_complaint_decision(body: Any) -> ComplaintDecision:
+    """Решение по жалобе (#18107, шаг 4.5, пп. 5.1-5.3) или 422. Комментарий необязателен."""
+    if not isinstance(body, dict):
+        raise errors.validation_error(
+            errors.INVALID_DATA_MESSAGE, [{"field": "body", "message": "Ожидается JSON-объект."}]
+        )
+
+    kind = body.get("decision")
+    if kind is None or kind == "":
+        raise errors.validation_error(
+            errors.REQUIRED_MESSAGE, [{"field": "decision", "message": COMPLAINT_DECISION_UNKNOWN}]
+        )
+    if kind not in COMPLAINT_DECISIONS:
+        raise errors.validation_error(
+            COMPLAINT_DECISION_UNKNOWN,
+            [{"field": "decision", "message": COMPLAINT_DECISION_UNKNOWN}],
+        )
+
+    raw = body.get("comment")
+    if raw is not None and not isinstance(raw, str):
+        raise errors.validation_error(
+            errors.INVALID_DATA_MESSAGE,
+            [{"field": "comment", "message": "Комментарий должен быть строкой."}],
+        )
+    comment = raw.strip() if raw is not None and raw.strip() else None
+    if comment is not None and len(comment) > COMMENT_MAX:
+        message = f"Не больше {COMMENT_MAX} символов."
+        raise errors.validation_error(message, [{"field": "comment", "message": message}])
+    return ComplaintDecision(kind=kind, comment=comment)

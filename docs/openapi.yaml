@@ -1126,7 +1126,7 @@ components:
       type: object
       description: |
         Текст объекта жалобы на момент подачи. Для мероприятия - название и описание
-        (event_versions), для секции - ещё место и расписание встреч и контакты (club_versions).
+        (event_versions), для секции - ещё место и расписание встреч, контакты и фото (club_versions).
       required: [version_id, version_no, title]
       properties:
         version_id:
@@ -1150,6 +1150,12 @@ components:
           description: Только для секции
         contacts:
           $ref: '#/components/schemas/ClubContacts'
+        photo_url:
+          type: string
+          description: |
+            Только для секции: фото этой версии страницы, а не текущей -
+            `GET /v1/clubs/{id}/versions/{versionId}/photo` events-service (модератору и администратору секции).
+            Нет поля - у версии нет фото
         edited_at:
           type: string
           format: date-time
